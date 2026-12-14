@@ -1,0 +1,885 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>iOS Photo Editor</title>
+<link rel="icon" href="data:,">
+<style>
+:root { --yellow: #ffd60a; --grey: #8e8e93; --line: #2c2c2e; color-scheme: dark; }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { height: 100%; margin: 0; background: #000; color: #fff; overflow: hidden;
+  font: 15px/1.4 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; user-select: none; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 8px 12px; cursor: pointer; border-radius: 10px; }
+button:disabled { color: #55555a; cursor: default; }
+button:focus-visible, #ruler:focus-visible { outline: 2px solid var(--yellow); outline-offset: 2px; }
+.primary { color: var(--yellow); font-weight: 600; }
+header { display: flex; align-items: center; gap: 4px; padding: 10px 14px; min-height: 58px; }
+header .gap { flex: 1; }
+
+#library { height: 100%; display: flex; flex-direction: column; }
+#library h1 { font-size: 24px; margin: 0 0 0 4px; }
+#grid { flex: 1; overflow-y: auto; padding: 4px 18px 30px; }
+#grid h2 { font-size: 15px; color: var(--grey); font-weight: 500; margin: 16px 0 8px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 4px; }
+.tile { position: relative; aspect-ratio: 1; padding: 0; border-radius: 4px; overflow: hidden; background: #1c1c1e; }
+.tile img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.tile span { position: absolute; left: 0; right: 0; bottom: 0; padding: 18px 8px 6px; font-size: 12px; text-align: left;
+  background: linear-gradient(transparent, #000b); }
+.tile b { position: absolute; top: 6px; right: 6px; font-size: 11px; font-weight: 600; background: #000a; padding: 2px 7px; border-radius: 9px; }
+.tile[aria-pressed=true] { outline: 3px solid var(--yellow); outline-offset: -3px; }
+.tile[aria-pressed=true] img { opacity: .6; }
+#empty { max-width: 400px; margin: 18vh auto 0; text-align: center; color: var(--grey); }
+#empty strong { display: block; color: #fff; font-size: 19px; margin-bottom: 6px; }
+
+#editor { height: 100%; display: flex; flex-direction: column; }
+#title { color: var(--grey); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#stage { flex: 1; min-height: 0; position: relative; overflow: hidden; touch-action: none; }
+#view { position: absolute; transform-origin: 0 0; }
+#badge { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); background: #000a; padding: 3px 12px;
+  border-radius: 12px; font-size: 12px; letter-spacing: .04em; }
+#label { text-align: center; font-size: 13px; color: #d1d1d6; padding-top: 12px; height: 34px; }
+#dials { display: flex; gap: 14px; overflow-x: auto; scrollbar-width: none; padding: 6px calc(50% - 25px); touch-action: pan-x; }
+.dial { flex: none; width: 50px; height: 50px; padding: 0; border-radius: 50%; position: relative; }
+.dial svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.dial .icon { fill: none; stroke: #e5e5ea; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.dial .icon .solid { fill: #e5e5ea; stroke: none; }
+.dial .ring { transform: rotate(-90deg); fill: none; stroke-width: 2.2; }
+.dial .num { position: absolute; inset: 0; display: grid; place-items: center; font-size: 15px; font-variant-numeric: tabular-nums; color: var(--yellow); }
+.dial.off { opacity: .4; }
+#ruler { display: block; width: min(100%, 460px); height: 56px; margin: 2px auto 8px; touch-action: none; cursor: ew-resize; }
+#ruler.none { visibility: hidden; }
+
+.filter { flex: none; width: 50px; height: 50px; padding: 0; border-radius: 6px; overflow: hidden; opacity: .75; }
+.filter canvas { width: 100%; height: 100%; object-fit: cover; display: block; }
+.filter[aria-pressed=true] { opacity: 1; outline: 2px solid #fff; outline-offset: 2px; }
+#cropbar { display: flex; justify-content: center; gap: 4px; font-size: 14px; }
+#frame { position: absolute; box-shadow: 0 0 0 4000px #000a; border: 1px solid #fff; cursor: move; }
+#frame.active { box-shadow: 0 0 0 4000px #0006; }
+#frame.active::before, #frame.active::after { content: ""; position: absolute; pointer-events: none; border: 0 solid #fff8; }
+#frame.active::before { inset: 0 33.33%; border-width: 0 1px; }
+#frame.active::after { inset: 33.33% 0; border-width: 1px 0; }
+#frame i { position: absolute; z-index: 1; }
+#frame [data-part=t], #frame [data-part=b] { left: 22px; right: 22px; height: 24px; cursor: ns-resize; }
+#frame [data-part=l], #frame [data-part=r] { top: 22px; bottom: 22px; width: 24px; cursor: ew-resize; }
+#frame [data-part=t] { top: -12px; } #frame [data-part=b] { bottom: -12px; }
+#frame [data-part=l] { left: -12px; } #frame [data-part=r] { right: -12px; }
+#frame .c { width: 34px; height: 34px; }
+#frame .c::after { content: ""; position: absolute; inset: 9px; border: 0 solid #fff; }
+#frame [data-part=tl] { top: -12px; left: -12px; cursor: nwse-resize; } #frame [data-part=tl]::after { border-width: 3px 0 0 3px; }
+#frame [data-part=br] { bottom: -12px; right: -12px; cursor: nwse-resize; } #frame [data-part=br]::after { border-width: 0 3px 3px 0; }
+#frame [data-part=tr] { top: -12px; right: -12px; cursor: nesw-resize; } #frame [data-part=tr]::after { border-width: 3px 3px 0 0; }
+#frame [data-part=bl] { bottom: -12px; left: -12px; cursor: nesw-resize; } #frame [data-part=bl]::after { border-width: 0 0 3px 3px; }
+#shapes { display: flex; justify-content: safe center; gap: 2px; overflow-x: auto; scrollbar-width: none; height: 62px; align-items: center; font-size: 13px; }
+#shapes button { flex: none; padding: 5px 11px; color: #d1d1d6; }
+#shapes button[aria-pressed=true], nav button[aria-pressed=true] { color: var(--yellow); background: #2c2c2e; }
+#shapes .turn { border: 1px solid #48484a; margin-right: 8px; }
+nav { display: flex; justify-content: center; gap: 6px; padding: 0 0 14px; font-size: 14px; }
+nav button { padding: 6px 18px; border-radius: 16px; color: #d1d1d6; }
+
+#toast { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); background: #2c2c2e; border-radius: 14px;
+  padding: 8px 10px 8px 18px; display: flex; align-items: center; gap: 8px; max-width: 92vw; z-index: 5; }
+#busy { position: fixed; inset: 0; background: #0009; display: grid; place-items: center; z-index: 4; }
+dialog { background: #1c1c1e; color: #fff; border: 0; border-radius: 14px; padding: 20px; max-width: 320px; text-align: center; }
+dialog::backdrop { background: #0009; }
+dialog p { margin: 0 0 14px; }
+body.drop::after { content: "Drop to add photos"; position: fixed; inset: 12px; border: 2px dashed var(--yellow);
+  border-radius: 16px; display: grid; place-items: center; font-size: 20px; background: #000a; z-index: 6; }
+</style>
+</head>
+<body>
+
+<main id="library">
+  <header>
+    <h1>Photos</h1><div class="gap"></div>
+    <button id="pick" hidden>Paste edits to several</button>
+    <button id="show">Open Edited folder</button>
+    <button id="refresh">Refresh</button>
+    <button id="add" class="primary">Add photos</button>
+    <input id="file" type="file" multiple hidden accept=".cr2,.cr3,.dng,.nef,.arw,.raf,.orf,.rw2,.jpg,.jpeg,.png,.tif,.tiff">
+  </header>
+  <div id="grid"></div>
+</main>
+
+<main id="editor" hidden>
+  <header>
+    <button id="cancel">Cancel</button>
+    <button id="undo" title="Undo (Ctrl+Z)">Undo</button>
+    <button id="redo" title="Redo (Ctrl+Y)">Redo</button>
+    <div class="gap"></div><div id="title"></div><div class="gap"></div>
+    <button id="copy">Copy edits</button>
+    <button id="paste">Paste edits</button>
+    <button id="revert">Revert</button>
+    <button id="done" class="primary">Done</button>
+  </header>
+  <div id="cropbar" hidden>
+    <button id="flip">Flip</button><button id="rotate">Rotate</button><button id="shape">Shape</button><button id="reset">Reset crop</button>
+  </div>
+  <div id="stage"><canvas id="view"></canvas>
+    <div id="frame" hidden><i data-part="t"></i><i data-part="b"></i><i data-part="l"></i><i data-part="r"></i><i class="c" data-part="tl"></i><i class="c" data-part="tr"></i><i class="c" data-part="bl"></i><i class="c" data-part="br"></i></div><div id="badge" hidden>ORIGINAL</div></div>
+  <div id="label" aria-live="polite"></div>
+  <div id="dials"></div>
+  <div id="shapes" hidden></div>
+  <canvas id="ruler" tabindex="0" role="slider" title="Drag to adjust. Double-click to reset."></canvas>
+  <nav><button value="adjust">Adjust</button><button value="filters">Filters</button><button value="crop">Crop</button></nav>
+</main>
+
+<div id="busy" hidden><div id="busytext"></div></div>
+<div id="toast" role="status" hidden><span></span><button class="primary" hidden>Show</button></div>
+<dialog id="ask"><p></p><button value="no">Keep editing</button><button value="yes" class="primary">Discard</button></dialog>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+
+// Same tools, in the same order, as the Adjust screen in iPhone Photos.
+// [key, name, lowest value, icon]
+const TOOLS = [
+  ["auto", "Auto", 0, '<path d="M13 27 24 16M27 12v4M25 14h4M16 13v3M14.500 14.500h3M28 22v3M26.500 23.500h3"/>'],
+  ["exposure", "Exposure", -100, '<circle cx="20" cy="20" r="8"/><path d="M14.500 25.500 25.500 14.500M15.500 17.500h4M17.500 15.500v4M21.500 23h3.500"/>'],
+  ["brilliance", "Brilliance", -100, '<circle cx="20" cy="20" r="8"/><path class="solid" d="M20 12a8 8 0 0 1 0 16c4-4 4-12 0-16z"/>'],
+  ["highlights", "Highlights", -100, '<circle cx="20" cy="20" r="8"/><path d="M20 12v16M20 15h6M20 18.500h8M20 22h7.500M20 25h5.500"/>'],
+  ["shadows", "Shadows", -100, '<circle cx="20" cy="20" r="8"/><path class="solid" d="M20 12a8 8 0 0 0 0 16z"/><path d="M20 12v16"/>'],
+  ["contrast", "Contrast", -100, '<circle cx="20" cy="20" r="8"/><path class="solid" d="M20 12a8 8 0 0 1 0 16z"/>'],
+  ["brightness", "Brightness", -100, '<circle cx="20" cy="20" r="4"/><path d="M20 11v2M20 27v2M11 20h2M27 20h2M13.600 13.600l1.400 1.400M25 25l1.400 1.400M26.400 13.600 25 15M15 25l-1.400 1.400"/>'],
+  ["blackPoint", "Black Point", -100, '<circle cx="20" cy="20" r="8"/><circle class="solid" cx="20" cy="20" r="4"/>'],
+  ["saturation", "Saturation", -100, '<circle cx="20" cy="16.500" r="5"/><circle cx="16.500" cy="22.500" r="5"/><circle cx="23.500" cy="22.500" r="5"/>'],
+  ["vibrance", "Vibrance", -100, '<path d="M20 12l8 14H12z"/><path class="solid" d="M20 18l4.500 8h-9z"/>'],
+  ["warmth", "Warmth", -100, '<path d="M18 22.500V14a2 2 0 0 1 4 0v8.500a3.800 3.800 0 1 1-4 0z"/><path d="M20 17v8"/>'],
+  ["tint", "Tint", -100, '<path d="M20 12c4 5 6 7.500 6 10.500a6 6 0 0 1-12 0C14 19.500 16 17 20 12z"/><path class="solid" d="M20 12c4 5 6 7.500 6 10.500a6 6 0 0 1-6 6z"/>'],
+  ["sharpness", "Sharpness", 0, '<path d="M20 12l8 15H12zM20 12v15"/>'],
+  ["definition", "Definition", 0, '<path d="M20 12l8 15H12z"/><path class="solid" d="M20 12l8 15h-8z"/>'],
+  ["noise", "Noise Reduction", 0, '<circle cx="20" cy="20" r="8"/><path d="M16 17.500h.01M20 16h.01M24 17.500h.01M16.500 22h.01M20 20h.01M23.500 22h.01M20 24.500h.01"/>'],
+  ["vignette", "Vignette", -100, '<rect x="11" y="13" width="18" height="14" rx="2"/><ellipse cx="20" cy="20" rx="5.500" ry="4"/>'],
+];
+const SLIDERS = TOOLS.slice(1).map(t => t[0]);
+
+/* ---------- picture maths: one shader for both the preview and the saved photo ---------- */
+const VERT = `#version 300 es
+in vec2 p; void main() { gl_Position = vec4(p, 0., 1.); }`;
+const FRAG = `#version 300 es
+precision highp float;
+uniform sampler2D img, base;
+uniform vec2 size, origin;
+uniform bool flip;
+uniform mat3 toSource;     // output pixel -> position in the photo (crop, rotate, tilt)
+uniform vec4 frame;        // the crop box in output pixels
+uniform int filterId;
+uniform float filterAmount;
+uniform float exposure, brilliance, highlights, shadows, contrast, brightness, blackPoint, saturation,
+  vibrance, warmth, tint, sharpness, definition, noise, vignette;
+out vec4 result;
+const vec3 LUM = vec3(.2126, .7152, .0722);
+float luma(vec3 c) { return dot(c, LUM); }
+vec3 toLinear(vec3 c) { return mix(c / 12.92, pow((max(c, 0.) + .055) / 1.055, vec3(2.4)), step(.04045, c)); }
+vec3 toScreen(vec3 c) { return mix(c * 12.92, 1.055 * pow(max(c, 0.), vec3(1. / 2.4)) - .055, step(.0031308, c)); }
+
+// Smoothly lifts/drops dark areas and pulls in/pushes bright ones.
+float toneCurve(float x, float sh, float hi) {
+  float d = max(1. - x, 0.);
+  x += x * d * d * d * sh * (sh > 0. ? 1.8 : .9);
+  float t = max(x - .4, 0.);
+  return x - t + (hi < 0. ? t / (1. - hi * t) : t * (1. + hi * .7 * t));
+}
+float curve(float x) {
+  x = (x - .12 * max(blackPoint, 0.)) / (1. - .12 * max(blackPoint, 0.));
+  float lift = .12 * max(-blackPoint, 0.);
+  x = clamp(x * (1. - lift) + lift, 0., 1.);
+  x = pow(x, exp2(-brightness * .8));
+  float s = x < .5 ? 2. * x * x : 1. - 2. * (1. - x) * (1. - x);
+  return contrast > 0. ? mix(x, s, contrast * .85) : mix(x, .5, -contrast * .45);
+}
+vec3 bend(vec3 c, float k) { return mix(c, mix(2. * c * c, 1. - 2. * (1. - c) * (1. - c), step(.5, c)), k); }
+vec3 look(vec3 c) {        // our own versions of the iPhone's filters
+  float l = luma(c);
+  if (filterId <= 3) c = bend(clamp(l + (c - l) * 1.32, 0., 1.), .32);                         // Vivid
+  else if (filterId <= 6) c = bend(clamp(l + (c - l) * .78, 0., 1.), .6) * .92 + .012;         // Dramatic
+  else if (filterId == 7) c = vec3(l);                                                         // Mono
+  else if (filterId == 8) c = bend(vec3(pow(l, .86)), .35);                                    // Silvertone
+  else c = bend(vec3(pow(l, 1.2)), .95);                                                       // Noir
+  if (filterId == 2 || filterId == 5) c *= vec3(1.06, 1., .86);                                // Warm
+  if (filterId == 3 || filterId == 6) c *= vec3(.90, .99, 1.08);                               // Cool
+  return clamp(c, 0., 1.);
+}
+float hash(vec2 p) { vec3 q = fract(p.xyx * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+
+void main() {
+  vec2 at = gl_FragCoord.xy + origin;
+  if (flip) at.y = size.y - at.y;
+  vec3 s = toSource * vec3(at, 1.);
+  vec2 uv = s.xy / s.z, dim = vec2(textureSize(img, 0));
+  if (s.z <= 0. || any(lessThan(uv, vec2(-1e-4))) || any(greaterThan(uv, vec2(1.0001)))) { result = vec4(0., 0., 0., 1.); return; }
+  vec2 px = max(dim.x, dim.y) / 2600. / dim;       // same physical size in preview and full photo
+  vec3 c = texture(img, uv).rgb;
+  float l0 = luma(c);
+
+  if (noise > 0.) {
+    vec3 sum = c; float total = 1., range = .03 + .09 * noise;
+    vec3 colour = c - l0; vec3 colourSum = colour; float colourTotal = 1.;
+    for (int y = -3; y <= 3; y++) for (int x = -3; x <= 3; x++) {
+      if (x == 0 && y == 0) continue;
+      vec2 o = vec2(x, y);
+      vec3 n = texture(img, uv + o * px).rgb; float ln = luma(n), d = (ln - l0) / range;
+      float near = exp(-dot(o, o) / 8.), w = near * exp(-d * d);
+      sum += n * w; total += w;
+      w = near * exp(-d * d * .2); colourSum += (n - ln) * w; colourTotal += w;
+    }
+    float l = mix(l0, luma(sum / total), noise);
+    c = l + mix(colour, colourSum / colourTotal, min(noise * 1.5, 1.));
+  }
+  if (sharpness > 0.) {
+    float blur = l0 * 4.;
+    for (int i = 0; i < 4; i++) {
+      vec2 o = vec2(i == 0 ? 1 : i == 1 ? -1 : 0, i == 2 ? 1 : i == 3 ? -1 : 0);
+      blur += 2. * luma(texture(img, uv + o * px).rgb);
+      vec2 k = vec2(i < 2 ? 1 : -1, i % 2 == 0 ? 1 : -1);
+      blur += luma(texture(img, uv + k * px).rgb);
+    }
+    float d = l0 - blur / 16.;
+    c += clamp(d * sharpness * 2.5 * smoothstep(.002, .012, abs(d)), -.15, .15);
+  }
+
+  vec3 lin = toLinear(max(c, 0.)) * exp2(exposure * 2.);
+  vec3 wb = vec3(1. + .30 * warmth + .10 * tint, 1. - .16 * tint, 1. - .38 * warmth + .10 * tint);
+  lin *= wb / dot(wb, LUM);
+  c = toScreen(lin);
+
+  // Edge-aware tone: light areas and dark areas move separately, without halos round edges.
+  vec4 ab = texture(base, uv);
+  float gain = exp2(exposure * 2.);
+  float tone = toScreen(toLinear(vec3(max(ab.x * l0 + ab.y, 0.))) * gain).r;
+  float soft = toScreen(toLinear(vec3(max(ab.z * l0 + ab.w, 0.))) * gain).r;
+  float sh = shadows + .5 * brilliance, hi = highlights - .4 * brilliance;
+  float ratio = toneCurve(tone, sh, hi) / max(tone, 1e-4);
+  if (tone < 1e-3) ratio = 1. + sh * (sh > 0. ? 1.8 : .9);
+  c *= ratio;
+  float punch = definition * 1.1 + max(brilliance, 0.) * .25;
+  float l = luma(c);
+  if (punch > 0. && l > 1e-4) {
+    float d = (l / ratio - soft) * ratio * punch;
+    c *= max(l + clamp(d, -.25, .25) * smoothstep(0., .08, l), 0.) / l;
+  }
+
+  c = vec3(curve(c.r), curve(c.g), curve(c.b));
+  l = luma(c);
+  float top = max(c.r, max(c.g, c.b)), strength = top > 0. ? (top - min(c.r, min(c.g, c.b))) / top : 0.;
+  float sat = 1. + saturation * (saturation > 0. ? .9 : 1.);
+  sat *= 1. + vibrance * (vibrance > 0. ? .9 * (1. - strength) * (1. - strength) : .7 * (1. - strength * .5));
+  c = l + (c - l) * max(sat, 0.);
+
+  if (filterId > 0) c = mix(c, look(clamp(c, 0., 1.)), filterAmount);
+
+  vec2 v = ((at - frame.xy) / frame.zw - .5) * 2.;
+  float edge = smoothstep(.35, 1.5, length(v));
+  c = vignette > 0. ? c * (1. - .85 * vignette * edge) : c + (1. - c) * -vignette * .6 * edge;
+  // Under half a brightness step of grain stops smooth skies from banding.
+  result = vec4(clamp(c, 0., 1.) + (hash(at) - .5) * .98 / 255., 1.);
+}`;
+
+const view = $("view");
+const gl = view.getContext("webgl2", { preserveDrawingBuffer: true, antialias: false, powerPreference: "high-performance" });
+let program, where = {};
+function setupGL() {
+  const make = (type, src) => {
+    const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+    return s;
+  };
+  program = gl.createProgram();
+  gl.attachShader(program, make(gl.VERTEX_SHADER, VERT));
+  gl.attachShader(program, make(gl.FRAGMENT_SHADER, FRAG));
+  gl.linkProgram(program);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
+  gl.useProgram(program);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+  const p = gl.getAttribLocation(program, "p");
+  gl.enableVertexAttribArray(p); gl.vertexAttribPointer(p, 2, gl.FLOAT, false, 0, 0);
+  for (const n of ["img", "base", "size", "origin", "flip", "toSource", "frame", "filterId", "filterAmount", ...SLIDERS]) where[n] = gl.getUniformLocation(program, n);
+  gl.uniform1i(where.img, 0); gl.uniform1i(where.base, 1);
+  gl.disable(gl.DITHER);
+}
+async function texture(url, channels) {
+  const r = await call(url), w = +r.headers.get("X-Width"), h = +r.headers.get("X-Height");
+  const limit = gl.getParameter(gl.MAX_TEXTURE_SIZE);
+  if (Math.max(w, h) > limit) throw new Error(`This photo is larger than your graphics card can handle (${limit} pixels).`);
+  const data = new Uint16Array(await r.arrayBuffer()), tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 2);
+  gl.texImage2D(gl.TEXTURE_2D, 0, channels === 3 ? gl.RGB16F : gl.RGBA16F, w, h, 0, channels === 3 ? gl.RGB : gl.RGBA, gl.HALF_FLOAT, data);
+  for (const [k, v] of [["MIN_FILTER", "LINEAR"], ["MAG_FILTER", "LINEAR"], ["WRAP_S", "CLAMP_TO_EDGE"], ["WRAP_T", "CLAMP_TO_EDGE"]])
+    gl.texParameteri(gl.TEXTURE_2D, gl["TEXTURE_" + k], gl[v]);
+  return { tex, w, h };
+}
+function draw(img, base, edits, out, y0, flip, height = out.h) {
+  gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, base.tex);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, img.tex);
+  gl.viewport(0, 0, out.w, height);
+  gl.uniform2f(where.size, out.w, out.h); gl.uniform2f(where.origin, 0, y0); gl.uniform1i(where.flip, flip ? 1 : 0);
+  gl.uniformMatrix3fv(where.toSource, true, out.map);
+  gl.uniform4f(where.frame, ...(out.frame || [0, 0, out.w, out.h]));
+  gl.uniform1i(where.filterId, edits.filter.id); gl.uniform1f(where.filterAmount, edits.filter.amount / 100);
+  for (const k of SLIDERS) gl.uniform1f(where[k], edits.off[k] ? 0 : (edits.v[k] || 0) / 100);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+// Renders in strips, so even a full-size photo needs little graphics memory, and returns the pixels.
+function render(img, base, edits, out) {
+  const pixels = new Uint8Array(out.w * out.h * 4), strip = Math.min(512, out.h);
+  const target = gl.createTexture(), fb = gl.createFramebuffer();
+  gl.bindTexture(gl.TEXTURE_2D, target);
+  gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, out.w, strip);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, target, 0);
+  for (let y = 0; y < out.h; y += strip) {
+    const h = Math.min(strip, out.h - y);
+    draw(img, base, edits, out, y, false, h);
+    gl.readPixels(0, 0, out.w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels, y * out.w * 4);
+  }
+  const bad = gl.getError();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.deleteFramebuffer(fb); gl.deleteTexture(target);
+  if (bad || gl.isContextLost()) throw new Error("The graphics card ran out of memory. Close other programs and try again.");
+  return pixels;
+}
+async function exportPhoto(id, edits) {
+  const img = await texture(`/api/full/${id}`, 3), base = await texture(`/api/base/${id}`, 4);
+  try {
+    const out = outputOf(img, edits.geo), pixels = render(img, base, edits, out);
+    const r = await call(`/api/save?id=${id}&w=${out.w}&h=${out.h}`, { method: "POST", body: pixels, headers: { "X-Settings": JSON.stringify(edits) } });
+    return (await r.json()).file;
+  } finally { gl.deleteTexture(img.tex); gl.deleteTexture(base.tex); }
+}
+
+/* ---------- small helpers ---------- */
+async function call(url, options = {}) {
+  let r;
+  try { r = await fetch(url, { ...options, headers: { "X-Photo-Editor": "1", ...options.headers } }); }
+  catch { throw new Error("The editor has stopped. Close this window and open the editor again."); }
+  if (!r.ok) throw new Error((await r.json()).error);
+  return r;
+}
+const show = () => call("/api/show", { method: "POST" }).catch(e => toast(e.message));
+let toastTimer;
+function toast(text, withShow) {
+  $("toast").hidden = false;
+  $("toast").firstElementChild.textContent = text;
+  $("toast").lastElementChild.hidden = !withShow;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => $("toast").hidden = true, 6000);
+}
+$("toast").lastElementChild.onclick = show;
+let working = false;
+async function busy(text, work) {
+  if (working) return;
+  working = true; $("busytext").textContent = text; $("busy").hidden = false;
+  await new Promise(r => setTimeout(r, 30));
+  try { return await work(); } catch (e) { toast(e.message); } finally { working = false; $("busy").hidden = true; }
+}
+const blank = () => ({ v: {}, off: {}, auto: 0, filter: { id: 0, amount: 100 },
+  geo: { turn: 0, flip: false, straighten: 0, vertical: 0, horizontal: 0, crop: null, ratio: null, shape: 1 } });
+const clone = e => ({ ...blank(), ...structuredClone(e) });
+const same = (a, b) => SLIDERS.every(k => (a.v[k] || 0) === (b.v[k] || 0) && !a.off[k] === !b.off[k]) &&
+  a.filter.id === b.filter.id && a.filter.amount === b.filter.amount && JSON.stringify(a.geo) === JSON.stringify(b.geo);
+const pasteOnto = e => ({ ...clone(clipboard.get()), geo: structuredClone(e.geo) });   // each photo keeps its own crop
+const clipboard = {
+  get() { try { return JSON.parse(localStorage.getItem("edits")); } catch { return null; } },
+  set(e) { localStorage.setItem("edits", JSON.stringify(e)); },
+};
+
+/* ---------- library ---------- */
+let photos = [], picked = null;
+async function loadLibrary() {
+  try { photos = await (await call("/api/photos")).json(); } catch (e) { return toast(e.message); }
+  picked = null; drawLibrary();
+}
+function drawLibrary() {
+  const grid = $("grid"); grid.textContent = "";
+  $("pick").hidden = !photos.length || !clipboard.get();
+  $("pick").textContent = picked ? (picked.size ? `Save ${picked.size} with copied edits` : "Cancel selection") : "Paste edits to several";
+  $("pick").className = picked && picked.size ? "primary" : "";
+  if (!photos.length) {
+    grid.innerHTML = '<div id="empty"><strong>No photos yet</strong>Put your camera\'s SD card in and press Refresh, or drag photos into this window.</div>';
+    return;
+  }
+  for (const source of [...new Set(photos.map(p => p.source))]) {
+    const h = document.createElement("h2"), tiles = document.createElement("div");
+    h.textContent = source; tiles.className = "tiles"; grid.append(h, tiles);
+    for (const p of photos.filter(p => p.source === source)) {
+      const t = document.createElement("button"), img = new Image(), name = document.createElement("span");
+      t.className = "tile"; img.loading = "lazy"; img.alt = ""; img.src = `/api/thumb/${p.id}?${p.edited}`; name.textContent = p.name;
+      t.append(img, name);
+      if (p.edited) { const b = document.createElement("b"); b.textContent = "Edited"; t.append(b); }
+      if (picked) t.setAttribute("aria-pressed", picked.has(p.id));
+      t.onclick = () => {
+        if (!picked) return openPhoto(p);
+        picked.has(p.id) ? picked.delete(p.id) : picked.add(p.id);
+        t.setAttribute("aria-pressed", picked.has(p.id));
+        $("pick").textContent = picked.size ? `Save ${picked.size} with copied edits` : "Cancel selection";
+        $("pick").className = picked.size ? "primary" : "";
+      };
+      tiles.append(t);
+    }
+  }
+}
+$("pick").onclick = async () => {
+  if (!picked) { picked = new Set(); return drawLibrary(); }
+  const ids = [...picked];
+  if (ids.length) await busy("", async () => {
+    for (const [i, id] of ids.entries()) {
+      $("busytext").textContent = `Saving ${i + 1} of ${ids.length}…`;
+      const info = await (await call(`/api/info/${id}`)).json();
+      await exportPhoto(id, pasteOnto(clone(info.settings || {})));
+    }
+    toast(`Saved ${ids.length} photo${ids.length > 1 ? "s" : ""}`, true);
+  });
+  loadLibrary();
+};
+$("show").onclick = show;
+$("refresh").onclick = loadLibrary;
+$("add").onclick = () => $("file").click();
+$("file").onchange = e => { addFiles([...e.target.files]); e.target.value = ""; };
+async function addFiles(list) {
+  if (!list.length) return;
+  await busy("", async () => {
+    const failed = [];
+    for (const [i, f] of list.entries()) {
+      $("busytext").textContent = `Adding ${i + 1} of ${list.length}…`;
+      try { await call("/api/add", { method: "POST", body: f, headers: { "X-Name": encodeURIComponent(f.name) } }); }
+      catch (e) { failed.push(e.message); }
+    }
+    if (failed.length) toast(failed[0] + (failed.length > 1 ? ` (and ${failed.length - 1} more)` : ""));
+  });
+  loadLibrary();
+}
+let dragDepth = 0;
+const inLibrary = () => $("editor").hidden;
+addEventListener("dragenter", e => { e.preventDefault(); if (inLibrary() && ++dragDepth) document.body.classList.add("drop"); });
+addEventListener("dragleave", () => { if (--dragDepth <= 0) { dragDepth = 0; document.body.classList.remove("drop"); } });
+addEventListener("dragover", e => e.preventDefault());
+addEventListener("drop", e => { e.preventDefault(); dragDepth = 0; document.body.classList.remove("drop"); if (inLibrary()) addFiles([...e.dataTransfer.files]); });
+
+/* ---------- crop geometry ----------
+   Crop space: the photo's centre is (0,0), y points down, the photo's long side is 1 unit.
+   geo = quarter turns (anticlockwise), mirror, straighten, vertical/horizontal tilt and crop box. */
+const mul = (a, b) => a.map((_, i) => { const r = i / 3 | 0, c = i % 3; return a[r * 3] * b[c] + a[r * 3 + 1] * b[c + 3] + a[r * 3 + 2] * b[c + 6]; });
+const apply = (m, x, y) => { const z = m[6] * x + m[7] * y + m[8]; return [(m[0] * x + m[1] * y + m[2]) / z, (m[3] * x + m[4] * y + m[5]) / z, z]; };
+function photoSize(img, g) {      // size in crop space, before and after quarter turns
+  const long = Math.max(img.w, img.h), w = img.w / long, h = img.h / long;
+  return { w, h, W: g.turn % 2 ? h : w, H: g.turn % 2 ? w : h };
+}
+function toPhoto(g) {             // crop space -> un-rotated photo
+  const a = g.straighten * Math.PI / 180, c = Math.cos(a), s = Math.sin(a), k = .6 / 30;
+  let m = mul([c, s, 0, -s, c, 0, 0, 0, 1], [1, 0, 0, 0, 1, 0, g.horizontal * k, g.vertical * k, 1]);
+  if (g.flip) m = mul([-1, 0, 0, 0, 1, 0, 0, 0, 1], m);
+  for (let i = 0; i < g.turn; i++) m = mul([0, -1, 0, 1, 0, 0, 0, 0, 1], m);
+  return m;
+}
+function fits(box, m, size) {     // is the whole box inside the photo?
+  for (const sx of [-.5, .5]) for (const sy of [-.5, .5]) {
+    const [x, y, z] = apply(m, box.x + sx * box.w, box.y + sy * box.h);
+    if (z <= 0 || Math.abs(x) > size.w / 2 + 1e-6 || Math.abs(y) > size.h / 2 + 1e-6) return false;
+  }
+  return true;
+}
+function most(test) {             // largest 0..1 that passes
+  if (test(1)) return 1;
+  let lo = 0, hi = 1;
+  for (let i = 0; i < 18; i++) { const mid = (lo + hi) / 2; test(mid) ? lo = mid : hi = mid; }
+  return lo;
+}
+// The crop box actually used: the wanted one, shrunk or moved until no empty corners show.
+function cropBox(img, g) {
+  const size = photoSize(img, g), m = toPhoto(g), want = g.crop || { x: 0, y: 0, w: size.W, h: size.H };
+  let best = null, bestScore = -1;
+  for (let t = 1; t >= -.001; t -= .05) {
+    const at = k => ({ x: want.x * t, y: want.y * t, w: want.w * k, h: want.h * k });
+    const k = most(k => fits(at(k), m, size)), score = k - .5 * (1 - t);
+    if (score > bestScore) { bestScore = score; best = at(k); }
+    if (k === 1 || (!want.x && !want.y)) break;
+  }
+  return best;
+}
+function pixelMap(img, g, left, top, perPixel) {   // output pixel -> 0..1 position in the photo
+  const size = photoSize(img, g);
+  return mul([1 / size.w, 0, .5, 0, 1 / size.h, .5, 0, 0, 1], mul(toPhoto(g), [perPixel, 0, left, 0, perPixel, top, 0, 0, 1]));
+}
+function outputOf(img, g, edge) { // pixel size and map of the cropped result
+  const box = cropBox(img, g), scale = edge ? edge / Math.max(box.w, box.h) : Math.max(img.w, img.h);
+  const w = Math.max(1, Math.round(box.w * scale)), h = Math.max(1, Math.round(box.h * scale));
+  return { w, h, map: pixelMap(img, g, box.x - box.w / 2, box.y - box.h / 2, 1 / scale) };
+}
+
+/* ---------- editor ---------- */
+// Same names and order as iPhone Photos.
+const FILTERS = ["Original", "Vivid", "Vivid Warm", "Vivid Cool", "Dramatic", "Dramatic Warm", "Dramatic Cool", "Mono", "Silvertone", "Noir"];
+const CROPTOOLS = [
+  ["straighten", "Straighten", -45, '<path d="M11 20h18M14 14.500a8 8 0 0 1 12 0M14 25.500a8 8 0 0 0 12 0"/>', 45],
+  ["vertical", "Vertical", -30, '<path d="M16 13h8l4 14H12zM20 13v14"/>', 30],
+  ["horizontal", "Horizontal", -30, '<path d="M13 16v8l14 4V12zM13 20h14"/>', 30],
+];
+const SHAPES = [["Original", 0], ["Freeform", null], ["Square", 1], ["9:16", 9 / 16], ["4:5", 4 / 5], ["5:7", 5 / 7], ["3:4", 3 / 4], ["3:5", 3 / 5], ["2:3", 2 / 3]];
+let current = null, edits = blank(), opened = blank(), past = [], future = [], holding = false;
+let mode = "adjust", tool = 1, cropTool = 0, zoom = 1, panX = 0, panY = 0, cropView = null, cropDrag = null, shapeWide = false;
+
+async function openPhoto(p) {
+  await busy(p.raw ? "Opening RAW photo…" : "Opening…", async () => {
+    const info = await (await call(`/api/info/${p.id}`)).json();
+    const img = await texture(`/api/preview/${p.id}`, 3), base = await texture(`/api/base/${p.id}`, 4);
+    current = { ...p, info, img, base };
+    edits = clone(info.settings || {}); opened = clone(edits); past = []; future = [];
+    $("title").textContent = p.name; $("library").hidden = true; $("editor").hidden = false;
+    tool = 1; cropTool = 0; setMode("adjust");
+  });
+}
+function closePhoto() {
+  if (current) { gl.deleteTexture(current.img.tex); gl.deleteTexture(current.base.tex); }
+  current = null; $("editor").hidden = true; $("library").hidden = false; loadLibrary();
+}
+// A tight crop needs more detail than the preview has, so switch to the full photo.
+async function sharpenUp() {
+  const c = current, box = cropBox(c.img, edits.geo);
+  if (c.sharp || Math.max(c.info.width, c.info.height) <= 2600 || Math.max(box.w, box.h) * 2600 > 1400) return;
+  c.sharp = true;
+  try {
+    const full = await texture(`/api/full/${c.id}`, 3);
+    if (current !== c) return gl.deleteTexture(full.tex);
+    gl.deleteTexture(c.img.tex); c.img = full; layout();
+  } catch { c.sharp = false; }
+}
+function setMode(next) {
+  mode = next; zoom = 1; panX = panY = 0; cropView = cropDrag = null;
+  for (const b of document.querySelectorAll("nav button")) b.setAttribute("aria-pressed", b.value === mode);
+  $("cropbar").hidden = $("frame").hidden = mode !== "crop"; $("shapes").hidden = true; $("dials").hidden = false;
+  $("stage").title = mode === "crop" ? "Drag the corners to crop. Drag the photo to move it. Scroll to zoom." : "Press and hold to see the original. Scroll to zoom.";
+  mode === "filters" ? buildFilters() : buildDials();
+  if (mode !== "crop") sharpenUp();
+  layout(); centreDial("auto");
+}
+for (const b of document.querySelectorAll("nav button")) b.onclick = () => setMode(b.value);
+
+/* drawing */
+let queued = false;
+function refresh() {
+  if (queued) return; queued = true;
+  requestAnimationFrame(() => { queued = false; if (current) paint(); });
+}
+function sizeView(w, h) { if (view.width !== w || view.height !== h) { view.width = w; view.height = h; } }
+function paint() {
+  if (mode === "crop") paintCrop();
+  else {
+    const out = outputOf(current.img, edits.geo);
+    sizeView(out.w, out.h);
+    draw(current.img, current.base, holding ? { ...blank(), geo: edits.geo } : edits, out, 0, true);
+  }
+  $("badge").hidden = !holding;
+  mode === "filters" ? drawFilters() : drawDials();
+  drawRuler();
+  $("undo").disabled = !past.length; $("redo").disabled = !future.length;
+  $("paste").disabled = !clipboard.get(); $("revert").disabled = same(edits, blank());
+  $("reset").disabled = JSON.stringify(edits.geo) === JSON.stringify(blank().geo);
+}
+const calm = matchMedia("(prefers-reduced-motion: reduce)");
+function paintCrop() {
+  const W = $("stage").clientWidth, H = $("stage").clientHeight, box = cropBox(current.img, edits.geo), dpr = Math.min(2, (devicePixelRatio || 1) * 1.5);
+  const goal = { x: box.x, y: box.y, s: Math.min((W - 70) / box.w, (H - 50) / box.h) };
+  if (!cropView || (calm.matches && !cropDrag)) cropView = goal;
+  else if (!cropDrag) {           // glide until the crop box is centred again
+    const v = cropView, f = .3;
+    const near = Math.abs(goal.s / v.s - 1) < .002 && Math.hypot(goal.x - v.x, goal.y - v.y) * v.s < .5;
+    cropView = near ? goal : { x: v.x + (goal.x - v.x) * f, y: v.y + (goal.y - v.y) * f, s: v.s + (goal.s - v.s) * f };
+    if (!near) refresh();
+  }
+  const v = cropView, left = W / 2 + (box.x - box.w / 2 - v.x) * v.s, top = H / 2 + (box.y - box.h / 2 - v.y) * v.s;
+  sizeView(Math.round(W * dpr), Math.round(H * dpr));
+  const map = pixelMap(current.img, edits.geo, v.x - W / 2 / v.s, v.y - H / 2 / v.s, 1 / (v.s * dpr));
+  draw(current.img, current.base, edits, { w: view.width, h: view.height, map, frame: [left * dpr, top * dpr, box.w * v.s * dpr, box.h * v.s * dpr] }, 0, true);
+  Object.assign($("frame").style, { left: left + "px", top: top + "px", width: box.w * v.s + "px", height: box.h * v.s + "px" });
+  $("frame").classList.toggle("active", !!cropDrag);
+}
+function layout() {
+  if (!current) return;
+  const W = $("stage").clientWidth, H = $("stage").clientHeight;
+  if (mode === "crop") { view.style.width = W + "px"; view.style.height = H + "px"; view.style.transform = ""; return refresh(); }
+  const out = outputOf(current.img, edits.geo), fit = Math.min((W - 20) / out.w, H / out.h), w = out.w * fit, h = out.h * fit;
+  const limX = Math.max(0, (w * zoom - W) / 2), limY = Math.max(0, (h * zoom - H) / 2);
+  panX = Math.max(-limX, Math.min(limX, panX)); panY = Math.max(-limY, Math.min(limY, panY));
+  view.style.width = w + "px"; view.style.height = h + "px";
+  view.style.transform = `translate(${(W - w * zoom) / 2 + panX}px, ${(H - h * zoom) / 2 + panY}px) scale(${zoom})`;
+  refresh();
+}
+addEventListener("resize", layout);
+
+/* history */
+function remember() { past.push(clone(edits)); if (past.length > 100) past.shift(); future = []; }
+function swap(next) { edits = next; if (!$("shapes").hidden) drawShapes(); layout(); }
+function change(next) { remember(); swap(next); }
+function undo() { if (past.length) { future.push(clone(edits)); swap(past.pop()); } }
+function redo() { if (future.length) { past.push(clone(edits)); swap(future.pop()); } }
+
+/* the slider currently under the ruler */
+function slider() {
+  if (mode === "filters") {
+    const f = edits.filter;
+    return f.id ? { name: FILTERS[f.id] + " strength", low: 0, high: 100, value: f.amount, start: 100, set: v => f.amount = v } : null;
+  }
+  const [key, name, low, , high = 100] = mode === "crop" ? CROPTOOLS[cropTool] : TOOLS[tool];
+  if (mode === "crop") return { name, low, high, value: edits.geo[key], start: 0, set: v => edits.geo[key] = v };
+  if (key === "auto") return { name, low, high, value: edits.auto, start: 0, set: setAuto };
+  return { name, low, high, value: edits.v[key] || 0, start: 0, set: v => { edits.v[key] = v; delete edits.off[key]; } };
+}
+function setValue(v) {
+  const s = slider(); if (!s) return;
+  s.set(Math.max(s.low, Math.min(s.high, Math.round(v)))); refresh();
+}
+function setAuto(n) {             // 50 is the suggested edit; the ruler makes it weaker or stronger
+  edits.auto = n;
+  for (const [k, v] of Object.entries(current.info.auto)) { edits.v[k] = Math.max(-100, Math.min(100, Math.round(v * n / 50))); delete edits.off[k]; }
+}
+
+/* dials */
+function buildDials() {
+  $("dials").textContent = "";
+  (mode === "crop" ? CROPTOOLS : TOOLS).forEach(([key, name, , icon], i) => {
+    const b = document.createElement("button"); b.className = "dial"; b.title = name;
+    b.innerHTML = `<svg class="ring" viewBox="0 0 50 50"><circle cx="25" cy="25" r="23" stroke="#3a3a3c"/><circle class="arc" cx="25" cy="25" r="23" pathLength="100"/></svg>` +
+      `<svg class="icon" viewBox="0 0 40 40">${icon}</svg><span class="num"></span>`;
+    b.onclick = () => {
+      if (mode === "crop") return selectTool(i);
+      if (key === "auto") { selectTool(i); remember(); setAuto(edits.auto ? 0 : 50); return refresh(); }
+      if (tool !== i) return selectTool(i);
+      if (edits.v[key]) { const n = clone(edits); n.off[key] ? delete n.off[key] : n.off[key] = true; change(n); }
+    };
+    $("dials").append(b);
+  });
+}
+function drawDials() {
+  const list = mode === "crop" ? CROPTOOLS : TOOLS, chosen = mode === "crop" ? cropTool : tool;
+  list.forEach(([key, name, , , high = 100], i) => {
+    const b = $("dials").children[i], v = mode === "crop" ? edits.geo[key] : key === "auto" ? edits.auto : edits.v[key] || 0;
+    const off = mode === "adjust" && !!edits.off[key], arc = b.querySelector(".arc"), showNum = v !== 0 && i === chosen && !off;
+    arc.setAttribute("stroke", v ? (v > 0 ? "#ffd60a" : "#f2f2f7") : "none");
+    arc.setAttribute("stroke-dasharray", `${Math.abs(v) / high * 100} 100`);
+    arc.setAttribute("transform", v < 0 ? "translate(0 50) scale(1 -1)" : "");
+    b.querySelector(".icon").style.display = showNum ? "none" : "";
+    b.querySelector(".num").textContent = showNum ? v : "";
+    b.classList.toggle("off", off);
+    b.setAttribute("aria-label", `${name} ${v}${off ? ", off" : ""}`);
+    b.setAttribute("aria-pressed", i === chosen);
+  });
+  $("label").textContent = list[chosen][1] + (mode === "adjust" && edits.off[list[chosen][0]] ? " (off)" : "");
+}
+function centreDial(behavior) {
+  const d = $("dials"), b = d.children[mode === "filters" ? edits.filter.id : mode === "crop" ? cropTool : tool];
+  d.scrollTo({ left: b.offsetLeft - d.offsetLeft - (d.clientWidth - b.offsetWidth) / 2, behavior });
+}
+function selectTool(i) {
+  const pick = n => Math.max(0, Math.min(n - 1, i));
+  if (mode === "filters") return pickFilter(pick(FILTERS.length));
+  if (mode === "crop") cropTool = pick(CROPTOOLS.length); else tool = pick(TOOLS.length);
+  centreDial("smooth"); refresh();
+}
+
+/* filters */
+function buildFilters() {
+  $("dials").textContent = "";
+  const out = outputOf(current.img, edits.geo, 160);
+  FILTERS.forEach((name, id) => {
+    const b = document.createElement("button"), c = document.createElement("canvas");
+    b.className = "filter"; b.title = name; b.setAttribute("aria-label", name); c.width = out.w; c.height = out.h;
+    const pixels = render(current.img, current.base, { ...edits, filter: { id, amount: 100 } }, out);
+    c.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(pixels.buffer), out.w, out.h), 0, 0);
+    b.append(c); b.onclick = () => pickFilter(id); $("dials").append(b);
+  });
+}
+function pickFilter(id) {
+  if (id !== edits.filter.id) { const n = clone(edits); n.filter = { id, amount: 100 }; change(n); }
+  centreDial("smooth");
+}
+function drawFilters() {
+  [...$("dials").children].forEach((b, i) => b.setAttribute("aria-pressed", i === edits.filter.id));
+  const f = edits.filter;
+  $("label").textContent = FILTERS[f.id] + (f.id && f.amount < 100 ? ` ${f.amount}` : "");
+}
+
+/* the ruler */
+const ruler = $("ruler");
+const step = s => s.high - s.low > 100 ? 3.4 : 5;      // screen pixels per unit
+function drawRuler() {
+  const s = slider();
+  ruler.classList.toggle("none", !s || !$("shapes").hidden);
+  if (!s) return;
+  const v = s.value, dpr = devicePixelRatio || 1, w = ruler.clientWidth, h = ruler.clientHeight, gap = step(s);
+  if (ruler.width !== Math.round(w * dpr)) { ruler.width = Math.round(w * dpr); ruler.height = Math.round(h * dpr); }
+  const c = ruler.getContext("2d"); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, w, h);
+  for (let n = Math.ceil(s.low / 2) * 2; n <= s.high; n += 2) {
+    const x = w / 2 + (n - v) * gap; if (x < 0 || x > w) continue;
+    const major = n % 10 === 0, between = v !== 0 && (v > 0 ? n >= 0 && n <= v : n <= 0 && n >= v);
+    c.globalAlpha = Math.min(1, Math.min(x, w - x) / 70) * (major ? 1 : .55);
+    c.fillStyle = between ? "#ffd60a" : "#fff";
+    c.fillRect(x - .5, 24, 1, major ? 18 : 12);
+    if (n === 0) { c.globalAlpha = Math.min(1, Math.min(x, w - x) / 70); c.beginPath(); c.arc(x, 15, 2.5, 0, 7); c.fill(); }
+  }
+  c.globalAlpha = 1; c.fillStyle = "#ffd60a"; c.fillRect(w / 2 - 1, 18, 2, 28);
+  for (const [a, x] of [["label", s.name], ["valuemin", s.low], ["valuemax", s.high], ["valuenow", v]]) ruler.setAttribute("aria-" + a, x);
+}
+let drag = null;
+ruler.onpointerdown = e => {
+  const s = slider(); if (e.button || !s) return;
+  ruler.setPointerCapture(e.pointerId); drag = { x: e.clientX, v: s.value, gap: step(s), moved: false };
+};
+ruler.onpointermove = e => {
+  if (!drag) return;
+  if (!drag.moved) { if (Math.abs(e.clientX - drag.x) < 2) return; drag.moved = true; remember(); }
+  const v = drag.v + (drag.x - e.clientX) / drag.gap;
+  setValue(Math.abs(v) * drag.gap < 5 ? 0 : v);      // settles on zero, like the phone
+};
+ruler.onpointerup = ruler.onpointercancel = () => drag = null;
+ruler.ondblclick = () => { const s = slider(); if (s && s.value !== s.start) { remember(); setValue(s.start); } };
+let lastNudge = 0;
+function rememberBurst() { const now = Date.now(); if (now - lastNudge > 600) remember(); lastNudge = now; }   // one undo step per burst
+function nudge(by) { const s = slider(); if (s) { rememberBurst(); setValue(s.value + by); } }
+ruler.addEventListener("wheel", e => { e.preventDefault(); nudge(-Math.sign(e.deltaY || e.deltaX)); }, { passive: false });
+$("dials").addEventListener("wheel", e => { e.preventDefault(); $("dials").scrollLeft += e.deltaY + e.deltaX; }, { passive: false });
+
+/* cropping */
+const edges = b => ({ l: b.x - b.w / 2, r: b.x + b.w / 2, t: b.y - b.h / 2, b: b.y + b.h / 2 });
+const boxOf = e => ({ x: (e.l + e.r) / 2, y: (e.t + e.b) / 2, w: e.r - e.l, h: e.b - e.t });
+// Moves the crop box towards `goal`, stopping at the photo's edge. Left/right and up/down stop separately.
+function moveCrop(goal, together) {
+  const g = edits.geo, m = toPhoto(g), size = photoSize(current.img, g);
+  let now = edges(cropBox(current.img, g));
+  for (const sides of together ? [["l", "r", "t", "b"]] : [["l", "r"], ["t", "b"]]) {
+    const at = k => { const e = { ...now }; for (const s of sides) e[s] += (goal[s] - now[s]) * k; return e; };
+    now = at(most(k => fits(boxOf(at(k)), m, size)));
+  }
+  g.crop = boxOf(now); refresh();
+}
+function dragCrop(dx, dy) {
+  const { from, part } = cropDrag, e = { ...from }, ratio = edits.geo.ratio, least = .05;
+  if (!part) { e.l -= dx; e.r -= dx; e.t -= dy; e.b -= dy; return moveCrop(e, false); }
+  if (part.includes("l")) e.l = Math.min(from.l + dx, from.r - least);
+  if (part.includes("r")) e.r = Math.max(from.r + dx, from.l + least);
+  if (part.includes("t")) e.t = Math.min(from.t + dy, from.b - least);
+  if (part.includes("b")) e.b = Math.max(from.b + dy, from.t + least);
+  if (!ratio) return moveCrop(e, false);
+  const byHeight = part === "t" || part === "b";       // locked shape: one side follows the other
+  const w = byHeight ? (e.b - e.t) * ratio : e.r - e.l, h = w / ratio;
+  if (byHeight) { e.l = (from.l + from.r - w) / 2; e.r = e.l + w; }
+  else if (part.includes("t")) e.t = from.b - h;
+  else if (part.includes("b")) e.b = from.t + h;
+  else { e.t = (from.t + from.b - h) / 2; e.b = e.t + h; }
+  moveCrop(e, true);
+}
+function changeGeo(work) { const n = clone(edits); work(n.geo); change(n); }
+$("flip").onclick = () => changeGeo(g => {
+  if (g.crop) g.crop.x *= -1;
+  g.flip = !g.flip; g.straighten = -g.straighten || 0; g.horizontal = -g.horizontal || 0; cropView = null;
+});
+$("rotate").onclick = () => changeGeo(g => {
+  const b = g.crop;
+  if (b) g.crop = { x: b.y, y: -b.x, w: b.h, h: b.w };
+  g.turn = (g.turn + (g.flip ? 3 : 1)) % 4;
+  [g.horizontal, g.vertical] = [g.vertical, -g.horizontal || 0];
+  if (g.ratio) g.ratio = 1 / g.ratio;
+  shapeWide = !shapeWide; cropView = null;
+});
+$("reset").onclick = () => changeGeo(g => Object.assign(g, blank().geo));
+function setShape(index) {
+  changeGeo(g => {
+    const size = photoSize(current.img, g), b = cropBox(current.img, g);
+    let r = SHAPES[index][1];
+    g.shape = index;
+    if (r === null) { g.ratio = null; return; }
+    r = r === 0 ? size.W / size.H : shapeWide ? 1 / r : r;
+    const w = Math.min(size.W, size.H * r);
+    g.ratio = r; g.crop = { x: b.x, y: b.y, w, h: w / r };
+  });
+}
+function drawShapes() {
+  const box = $("shapes"), turn = document.createElement("button"); box.textContent = "";
+  turn.textContent = shapeWide ? "Landscape" : "Portrait"; turn.className = "turn"; turn.title = "Swap between portrait and landscape shapes";
+  turn.onclick = () => { shapeWide = !shapeWide; SHAPES[edits.geo.shape][1] > 0 ? setShape(edits.geo.shape) : drawShapes(); };
+  box.append(turn);
+  SHAPES.forEach(([name], i) => {
+    const b = document.createElement("button"); b.textContent = shapeWide ? name.replace(/(\d+):(\d+)/, "$2:$1") : name;
+    b.setAttribute("aria-pressed", edits.geo.shape === i); b.onclick = () => setShape(i); box.append(b);
+  });
+}
+$("shape").onclick = () => {
+  const open = $("shapes").hidden;
+  if (open) { const b = cropBox(current.img, edits.geo); shapeWide = b.w > b.h; drawShapes(); }
+  $("shapes").hidden = !open; $("dials").hidden = open; refresh();
+  if (!open) centreDial("auto");
+};
+
+/* looking at the photo: hold = original, scroll = zoom, drag = move when zoomed */
+let press = null;
+$("stage").onpointerdown = e => {
+  if (e.button || !current) return;
+  $("stage").setPointerCapture(e.pointerId);
+  if (mode === "crop") {
+    cropDrag = { x: e.clientX, y: e.clientY, part: e.target.dataset.part || "", from: edges(cropBox(current.img, edits.geo)), moved: false };
+    return refresh();
+  }
+  press = { x: e.clientX, y: e.clientY, panX, panY, timer: setTimeout(() => { holding = true; refresh(); }, 180) };
+};
+$("stage").onpointermove = e => {
+  if (cropDrag) {
+    const dx = e.clientX - cropDrag.x, dy = e.clientY - cropDrag.y;
+    if (!cropDrag.moved) { if (Math.hypot(dx, dy) < 2) return; cropDrag.moved = true; remember(); }
+    return dragCrop(dx / cropView.s, dy / cropView.s);
+  }
+  if (!press || holding) return;
+  const dx = e.clientX - press.x, dy = e.clientY - press.y;
+  if (zoom > 1 && Math.hypot(dx, dy) > 4) { clearTimeout(press.timer); panX = press.panX + dx; panY = press.panY + dy; layout(); }
+};
+$("stage").onpointerup = $("stage").onpointercancel = () => { if (press) clearTimeout(press.timer); press = cropDrag = null; holding = false; refresh(); };
+$("stage").ondblclick = () => { if (mode === "crop") return; zoom = zoom > 1 ? 1 : 2.5; panX = panY = 0; layout(); };
+$("stage").addEventListener("wheel", e => {
+  e.preventDefault();
+  if (mode === "crop") {
+    const b = cropBox(current.img, edits.geo), f = Math.max(Math.exp(e.deltaY / 700), .05 / Math.min(b.w, b.h));
+    rememberBurst();
+    return moveCrop(edges({ x: b.x, y: b.y, w: b.w * f, h: b.h * f }), true);
+  }
+  const s = $("stage").getBoundingClientRect(), x = e.clientX - s.left - s.width / 2, y = e.clientY - s.top - s.height / 2;
+  const next = Math.max(1, Math.min(8, zoom * Math.exp(-e.deltaY / 500)));
+  panX = x - (x - panX) * next / zoom; panY = y - (y - panY) * next / zoom; zoom = next; layout();
+}, { passive: false });
+
+$("undo").onclick = undo; $("redo").onclick = redo;
+$("revert").onclick = () => change(blank());
+$("copy").onclick = () => { clipboard.set(edits); toast("Edits copied (crop not included)"); refresh(); };
+$("paste").onclick = () => change(pasteOnto(edits));
+$("cancel").onclick = () => {
+  if (same(edits, opened)) return closePhoto();
+  $("ask").querySelector("p").textContent = "Discard your changes to this photo?"; $("ask").showModal();
+};
+for (const b of $("ask").querySelectorAll("button")) b.onclick = () => { $("ask").close(); if (b.value === "yes") closePhoto(); };
+$("done").onclick = () => busy("Saving full quality…", async () => {
+  const file = await exportPhoto(current.id, edits);
+  closePhoto(); toast(`Saved ${file}`, true);
+});
+addEventListener("keydown", e => {
+  if (!current || working || $("ask").open) return;
+  const k = e.key.toLowerCase(), chosen = mode === "filters" ? edits.filter.id : mode === "crop" ? cropTool : tool;
+  if (e.ctrlKey && (k === "y" || (k === "z" && e.shiftKey))) redo();
+  else if (e.ctrlKey && k === "z") undo();
+  else if (e.ctrlKey || e.altKey || e.metaKey) return;
+  else if (k === "arrowleft") nudge(-1);
+  else if (k === "arrowright") nudge(1);
+  else if (k === "arrowup") selectTool(chosen - 1);
+  else if (k === "arrowdown") selectTool(chosen + 1);
+  else if (k === "escape") $("cancel").click();
+  else return;
+  e.preventDefault();
+});
+addEventListener("beforeunload", e => { if (current && !same(edits, opened)) e.preventDefault(); });
+
+setInterval(() => fetch("/api/ping").catch(() => {}), 10000);
+if (!gl) toast("This browser can't use the graphics card, so photos won't open.");
+else { setupGL(); view.addEventListener("webglcontextlost", () => toast("The graphics card reset. Close this window and open the editor again.")); }
+loadLibrary();
+</script>
+</body>
+</html>
